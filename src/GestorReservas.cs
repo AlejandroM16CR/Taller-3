@@ -10,14 +10,15 @@ public class GestorReservas
     public static int SiguienteId = 1;
     private AgendaDeReservas agenda = new AgendaDeReservas();
 
-
     private string archivoReservas = "reservas.csv";
     private string archivoComprobantes = "comprobantes";
+
     public GestorReservas()
     {
-    agenda.Suscribir(new AvisoPorCorreo());
-    agenda.Suscribir(new Bitacora());
+        agenda.Suscribir(new AvisoPorCorreo());
+        agenda.Suscribir(new Bitacora());
     }
+
     public void CargarDatosIniciales()
     {
         Clientes.Add(new Cliente { Id = 1, Nombre = "Ana Vargas", Tipo = "REGULAR", Correo = "ana@correo.cr" });
@@ -35,18 +36,12 @@ public class GestorReservas
                                bool conCatering, bool conProyector, bool conSonido, string formatoComprobante)
     {
         // ---- validaciones ----
-        Cliente cliente = null;
-        for (int i = 0; i < Clientes.Count; i++)
-        {
-            if (Clientes[i].Id == clienteId) { cliente = Clientes[i]; }
-        }
+        // taller 3
+        Cliente cliente = BuscarCliente(clienteId);
         if (cliente == null) { return "ERROR: el cliente no existe"; }
 
-        Sala sala = null;
-        for (int i = 0; i < Salas.Count; i++)
-        {
-            if (Salas[i].Id == salaId) { sala = Salas[i]; }
-        }
+        // taller 3
+        Sala sala = BuscarSala(salaId);
         if (sala == null) { return "ERROR: la sala no existe"; }
 
         if (horas < 1 || horas > 12) { return "ERROR: las horas deben estar entre 1 y 12"; }
@@ -70,103 +65,27 @@ public class GestorReservas
         // ---- calculo del precio ----
         decimal subtotal = sala.TarifaHora * horas;
 
-        if (horas >= 8)
-        {
-            subtotal = subtotal - (subtotal * 0.15m);
-            if (cliente.Tipo == "CORPORATIVO")
-            {
-                subtotal = subtotal - (subtotal * 0.12m);
-                if (sala.Capacidad >= 100)
-                {
-                    subtotal = subtotal - (subtotal * 0.03m);
-                }
-            }
-            else
-            {
-                if (cliente.Tipo == "ESTUDIANTIL")
-                {
-                    if (fecha.DayOfWeek != DayOfWeek.Saturday && fecha.DayOfWeek != DayOfWeek.Sunday)
-                    {
-                        if (sala.Capacidad <= 30)
-                        {
-                            subtotal = subtotal - (subtotal * 0.20m);
-                        }
-                    }
-                }
-            }
-        }
-        else
-        {
-            if (horas >= 4)
-            {
-                subtotal = subtotal - (subtotal * 0.10m);
-                if (cliente.Tipo == "CORPORATIVO")
-                {
-                    subtotal = subtotal - (subtotal * 0.12m);
-                }
-                else
-                {
-                    if (cliente.Tipo == "ESTUDIANTIL")
-                    {
-                        if (fecha.DayOfWeek != DayOfWeek.Saturday && fecha.DayOfWeek != DayOfWeek.Sunday)
-                        {
-                            if (sala.Capacidad <= 30)
-                            {
-                                subtotal = subtotal - (subtotal * 0.20m);
-                            }
-                        }
-                    }
-                }
-            }
-            else
-            {
-                if (cliente.Tipo == "CORPORATIVO")
-                {
-                    subtotal = subtotal - (subtotal * 0.12m);
-                }
-            }
-        }
-        List<IServicioAdicionalStrategy> serviciosSeleccionados = new List<IServicioAdicionalStrategy>();
+        // taller 3
+        subtotal = AplicarDescuentos(subtotal, cliente, sala, horas, fecha);
 
-        if (conCatering)
-        {
-            serviciosSeleccionados.Add(new ServicioCateringStrategy());
-        }
+        // taller 3
+        subtotal = CalcularSubtotalConServicios(
+            cliente,
+            sala,
+            horas,
+            conCatering,
+            conProyector,
+            conSonido,
+            subtotal);
 
-        if (conProyector)
-        {
-            serviciosSeleccionados.Add(new ServicioProyectorStrategy());
-        }
-        if (conSonido)
-        {
-            serviciosSeleccionados.Add(new ServicioSonidoStrategy());
-        }
-
-        foreach (var servicio in serviciosSeleccionados)
-        {
-            subtotal = subtotal + servicio.CalcularCosto(cliente, sala, horas);
-        }
-
-        if (fecha.DayOfWeek == DayOfWeek.Saturday || fecha.DayOfWeek == DayOfWeek.Sunday)
-        {
-            subtotal = subtotal + (subtotal * 0.25m);
-        }
-
-        if ((fecha.Month == 9 && fecha.Day == 15) || (fecha.Month == 12 && fecha.Day == 25) ||
-            (fecha.Month == 12 && fecha.Day == 1) || (fecha.Month == 1 && fecha.Day == 1))
-        {
-            subtotal = subtotal + (subtotal * 0.40m);
-        }
+        // taller 3
+        subtotal = AplicarRecargosFecha(subtotal, fecha);
 
         decimal impuesto = subtotal * 0.13m;
         decimal total = subtotal + impuesto;
-       
-
 
         FabricaDeFormatos fabrica = new FabricaDeFormatos();
         IFormatoComprobante formato = fabrica.CrearFormato(formatoComprobante);
-
-
 
         // ---- persistencia ----
         Reserva reserva = new Reserva
@@ -189,57 +108,38 @@ public class GestorReservas
         Reservas.Add(reserva);
         agenda.Confirmar(reserva);
 
-        string linea = reserva.Id + "," + reserva.ClienteId + "," + reserva.SalaId + "," +
-                       reserva.Fecha.ToString("yyyy-MM-dd") + "," + reserva.HoraInicio + "," +
-                       reserva.Horas + "," + reserva.Total + "," + reserva.Estado;
-        File.AppendAllText(archivoReservas, linea + Environment.NewLine);
-
         // ---- comprobante ----
         string comprobante = formato.GenerarComprobante(reserva, cliente, sala);
 
-        if (!Directory.Exists(archivoComprobantes))
-        {
-            Directory.CreateDirectory(archivoComprobantes);
-        }
-        File.WriteAllText(
-        Path.Combine(archivoComprobantes,"reserva-" + reserva.Id + formato.Extension),
-        comprobante);
-        return comprobante;
-        }
-    
-public string VistaPrevia(int clienteId, int salaId, string formatoComprobante)
-{
-    Cliente cliente = null;
-    for (int i = 0; i < Clientes.Count; i++)
-    {
-        if (Clientes[i].Id == clienteId)
-        {
-            cliente = Clientes[i];
-        }
-    }
-    Sala sala = null;
-    for (int i = 0; i < Salas.Count; i++)
-    {
-        if (Salas[i].Id == salaId)
-        {
-            sala = Salas[i];
-        }
-    }
-    if (cliente == null || sala == null)
-    {
-        return "ERROR: datos incompletos";
-    }
-    try
-    {FabricaDeFormatos fabrica = new FabricaDeFormatos();
-        IFormatoComprobante formato =fabrica.CrearFormato(formatoComprobante);
-        return formato.GenerarVistaPrevia(cliente, sala);
-    }
-    catch (ArgumentException)
-    {
-        return "ERROR: formato de comprobante desconocido";
-    }
-}
+        // taller 3
+        GuardarReservaYComprobante(reserva, formato, comprobante);
 
+        return comprobante;
+    }
+
+    public string VistaPrevia(int clienteId, int salaId, string formatoComprobante)
+    {
+        // taller 3
+        Cliente cliente = BuscarCliente(clienteId);
+        // taller 3
+        Sala sala = BuscarSala(salaId);
+
+        if (cliente == null || sala == null)
+        {
+            return "ERROR: datos incompletos";
+        }
+
+        try
+        {
+            FabricaDeFormatos fabrica = new FabricaDeFormatos();
+            IFormatoComprobante formato = fabrica.CrearFormato(formatoComprobante);
+            return formato.GenerarVistaPrevia(cliente, sala);
+        }
+        catch (ArgumentException)
+        {
+            return "ERROR: formato de comprobante desconocido";
+        }
+    }
 
     public string EnviarComprobante(int reservaId, string formatoComprobante)
     {
@@ -250,22 +150,20 @@ public string VistaPrevia(int clienteId, int salaId, string formatoComprobante)
         }
         if (reserva == null) { return "ERROR: la reserva no existe"; }
 
-        Cliente cliente = null;
-        for (int i = 0; i < Clientes.Count; i++)
-        {
-            if (Clientes[i].Id == reserva.ClienteId) { cliente = Clientes[i]; }
-        }
+        // taller 3
+        Cliente cliente = BuscarCliente(reserva.ClienteId);
 
         string cuerpo;
 
         try
         {
             FabricaDeFormatos fabrica = new FabricaDeFormatos();
-            IFormatoComprobante formato =fabrica.CrearFormato(formatoComprobante);
-            cuerpo = formato.GenerarCuerpoCorreo();}
+            IFormatoComprobante formato = fabrica.CrearFormato(formatoComprobante);
+            cuerpo = formato.GenerarCuerpoCorreo();
+        }
         catch (ArgumentException)
         {
-        return "ERROR: formato de comprobante desconocido";
+            return "ERROR: formato de comprobante desconocido";
         }
         return "Enviado a " + cliente.Correo + ": " + cuerpo;
     }
@@ -308,5 +206,145 @@ public string VistaPrevia(int clienteId, int salaId, string formatoComprobante)
             }
         }
         return "ERROR: la reserva no existe";
+    }
+
+    // taller 3 - 1: Búsqueda reutilizable de cliente y sala para eliminar código duplicado
+    private static Cliente BuscarCliente(int clienteId)
+    {
+        for (int i = 0; i < Clientes.Count; i++)
+        {
+            if (Clientes[i].Id == clienteId) { return Clientes[i]; }
+        }
+        return null;
+    }
+
+    // taller 3
+    private static Sala BuscarSala(int salaId)
+    {
+        for (int i = 0; i < Salas.Count; i++)
+        {
+            if (Salas[i].Id == salaId) { return Salas[i]; }
+        }
+        return null;
+    }
+
+    // taller 3 - 2: Extracción de descuentos anidados a método dedicado
+    private static decimal AplicarDescuentos(
+        decimal subtotal,
+        Cliente cliente,
+        Sala sala,
+        int horas,
+        DateTime fecha)
+    {
+        if (horas >= 8)
+        {
+            subtotal -= subtotal * 0.15m;
+            if (cliente.Tipo == "CORPORATIVO")
+            {
+                subtotal -= subtotal * 0.12m;
+                if (sala.Capacidad >= 100)
+                {
+                    subtotal -= subtotal * 0.03m;
+                }
+                return subtotal;
+            }
+        }
+        else if (horas >= 4)
+        {
+            subtotal -= subtotal * 0.10m;
+            if (cliente.Tipo == "CORPORATIVO")
+            {
+                subtotal -= subtotal * 0.12m;
+                return subtotal;
+            }
+        }
+        else
+        {
+            if (cliente.Tipo == "CORPORATIVO")
+            {
+                subtotal -= subtotal * 0.12m;
+            }
+            return subtotal;
+        }
+
+        bool esDiaLaboral = fecha.DayOfWeek != DayOfWeek.Saturday && fecha.DayOfWeek != DayOfWeek.Sunday;
+        if (cliente.Tipo == "ESTUDIANTIL" && esDiaLaboral && sala.Capacidad <= 30)
+        {
+            subtotal -= subtotal * 0.20m;
+        }
+
+        return subtotal;
+    }
+
+    // taller 3 - 3: Cálculo de servicios adicionales encapsulado con el patrón Decorator
+    private static decimal CalcularSubtotalConServicios(
+        Cliente cliente,
+        Sala sala,
+        int horas,
+        bool conCatering,
+        bool conProyector,
+        bool conSonido,
+        decimal subtotalBase)
+    {
+        IPrecio precioConServicios = new PrecioSala(subtotalBase);
+
+        if (conCatering)
+        {
+            precioConServicios = new ServicioCateringDecorador(precioConServicios, cliente, sala, horas);
+        }
+
+        if (conProyector)
+        {
+            precioConServicios = new ServicioProyectorDecorador(precioConServicios, cliente, sala, horas);
+        }
+
+        if (conSonido)
+        {
+            precioConServicios = new ServicioSonidoDecorador(precioConServicios, cliente, sala, horas);
+        }
+
+        return precioConServicios.Calcular();
+    }
+
+    // taller 3 - 4: Extracción de recargos por fin de semana y feriados
+    private static decimal AplicarRecargosFecha(decimal subtotal, DateTime fecha)
+    {
+        if (fecha.DayOfWeek == DayOfWeek.Saturday || fecha.DayOfWeek == DayOfWeek.Sunday)
+        {
+            subtotal += subtotal * 0.25m;
+        }
+
+        bool esFeriado = (fecha.Month == 9 && fecha.Day == 15) ||
+                         (fecha.Month == 12 && fecha.Day == 25) ||
+                         (fecha.Month == 12 && fecha.Day == 1) ||
+                         (fecha.Month == 1 && fecha.Day == 1);
+
+        if (esFeriado)
+        {
+            subtotal += subtotal * 0.40m;
+        }
+
+        return subtotal;
+    }
+
+    // taller 3 - 5: Persistencia en CSV y escritura del archivo de comprobante aisladas
+    private void GuardarReservaYComprobante(
+        Reserva reserva,
+        IFormatoComprobante formato,
+        string comprobante)
+    {
+        string linea = reserva.Id + "," + reserva.ClienteId + "," + reserva.SalaId + "," +
+                       reserva.Fecha.ToString("yyyy-MM-dd") + "," + reserva.HoraInicio + "," +
+                       reserva.Horas + "," + reserva.Total + "," + reserva.Estado;
+        File.AppendAllText(archivoReservas, linea + Environment.NewLine);
+
+        if (!Directory.Exists(archivoComprobantes))
+        {
+            Directory.CreateDirectory(archivoComprobantes);
+        }
+
+        File.WriteAllText(
+            Path.Combine(archivoComprobantes, "reserva-" + reserva.Id + formato.Extension),
+            comprobante);
     }
 }
